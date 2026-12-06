@@ -11,6 +11,21 @@ export default tseslint.config(
     ...config,
     files: ['src/**/*.ts', 'prisma.config.ts'],
   })),
+  {
+    files: ['*.js'],
+    languageOptions: {
+      sourceType: 'commonjs',
+      globals: {
+        __dirname: 'readonly',
+        __filename: 'readonly',
+        console: 'readonly',
+        exports: 'readonly',
+        module: 'readonly',
+        process: 'readonly',
+        require: 'readonly',
+      },
+    },
+  },
   eslintConfigPrettier,
   {
     files: ['src/**/*.ts', 'prisma.config.ts'],

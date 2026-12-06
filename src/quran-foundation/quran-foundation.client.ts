@@ -208,9 +208,10 @@ export class QuranFoundationClient {
     if (hasText(tafsirId)) {
       tafsirPromise = this.request<{ tafsir?: { text?: string } }>(
         `/content/api/v4/tafsirs/${tafsirId}/by_ayah/${surahNumber}:${ayahNumber}`,
-      ).catch((err) => {
+      ).catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
         this.logger.warn(
-          `Failed to fetch tafsir ${tafsirId} for ${surahNumber}:${ayahNumber}: ${err.message}`,
+          `Failed to fetch tafsir ${tafsirId} for ${surahNumber}:${ayahNumber}: ${message}`,
         );
         return {};
       });
