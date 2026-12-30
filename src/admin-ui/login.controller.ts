@@ -60,7 +60,15 @@ export class LoginController {
     request.session.adminUntil = this.clock.now().getTime() + ADMIN_SESSION_MAX_MS;
     // express-session sends a redirect's headers before its own save finishes, so without this the
     // browser can reach the next page before the session exists.
-    await promisify((done: SessionCallback) => request.session.save(done))();
+    const { session } = request;
+    await promisify((done: SessionCallback) => session.save(done))();
+    // express-session doesn't notice that save, because regenerate() replaced the session it was
+    // tracking, and would write the row again after the headers are out. A logout arriving in
+    // between would be undone: the deleted session would come back. So its own save does nothing.
+    session.save = (done): typeof session => {
+      setImmediate(() => done?.(null));
+      return session;
+    };
     response.redirect('/api/v1/admin/content');
   }
 
