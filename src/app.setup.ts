@@ -1,5 +1,6 @@
 import { BadRequestException, RequestMethod, ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 import { flattenValidationErrors } from './common/utils/validation-errors';
 
@@ -8,8 +9,25 @@ export function configureApplication(app: NestExpressApplication): void {
   // Required for express-session's cookie.secure (admin-ui.setup.ts) to work behind a reverse
   // proxy — without any trust proxy setting, Express ignores X-Forwarded-Proto and treats every
   // request as insecure, so the Set-Cookie header is silently dropped. Any value >= 1 fixes that;
-  // 2 (Cloudflare -> Nginx -> Node) is chosen for accurate req.ip resolution too.
+  // 2 (Cloudflare -> Nginx -> Node) is chosen for accurate req.ip resolution too, which rate
+  // limiting depends on. It is only trustworthy if the origin accepts traffic from Cloudflare alone:
+  // anyone reaching Nginx directly can put any address in X-Forwarded-For.
   app.set('trust proxy', 2);
+  // Registered before static assets and routes so every response carries these. No site-wide CSP:
+  // the public pages load the Tailwind CDN and use inline scripts. HSTS stops at this host because
+  // other subdomains are not this app's to force onto HTTPS.
+  app.use(
+    helmet({
+      contentSecurityPolicy: false,
+      strictTransportSecurity: { includeSubDomains: false },
+    }),
+  );
+  // Admin pages load only /admin.js and /admin.css, so Helmet's default policy fits them. Upgrading
+  // insecure requests is off because it breaks plain-HTTP local development in some browsers.
+  app.use(
+    '/api/v1/admin',
+    helmet.contentSecurityPolicy({ directives: { upgradeInsecureRequests: null } }),
+  );
   // The admin dashboard's HTML forms post `application/x-www-form-urlencoded` bodies using
   // bracket notation (`payload[arabicText]`, `sources[0][title]`) to build nested objects/arrays
   // that match the existing DTOs. This depends on `qs`'s `extended: true` parsing, which is

@@ -2211,6 +2211,7 @@ reaches the renderer unchanged.
 ## 18.2 Recommended error codes
 
 - `UNAUTHORIZED_ADMIN`
+- `RATE_LIMITED`
 - `CONTENT_NOT_FOUND`
 - `CONTENT_VALIDATION_FAILED`
 - `INVALID_STATUS_TRANSITION`
@@ -2659,9 +2660,9 @@ These are legitimately out of scope until Phase 5, but three places in this docu
 - **`content:import` / `content:validate` scripts** (§14.2, §16.3). Neither `scripts/import-content.ts` nor `scripts/validate-content.ts` exists yet.
 - **Docker Compose deployment** (§19.2). The example shape is illustrative; no `Dockerfile` or `docker-compose.yml` exists in the repository yet.
 
-## 29.4 Security hardening named in §6.2 but not yet implemented
+## 29.4 Security hardening named in §6.2 — implemented
 
-§6.2 requires Helmet and admin-endpoint rate limiting. Neither is wired into `src/main.ts` or `src/app.module.ts` today. Input validation (`class-validator` + the global `ValidationPipe`), parameterized queries (via Prisma), and the `X-Admin-Key` guard are in place; the two gaps are additive middleware and can be picked up independently of Phase 4's scheduling work, but should not be forgotten before a production deployment (§19).
+§6.2 requires Helmet and admin-endpoint rate limiting. Both are in place, alongside input validation (`class-validator` + the global `ValidationPipe`), parameterized queries (via Prisma), and the `X-Admin-Key` guard. Helmet is registered in `src/app.setup.ts`; its Content-Security-Policy covers the admin dashboard only, because the public pages load the Tailwind CDN and use inline scripts. Rate limiting is a global `ThrottlerGuard` in `src/app.module.ts`, counted in memory per client IP and route. Per-IP limits are only as reliable as `req.ip`: the origin must accept traffic from Cloudflare alone, or a caller can choose its own address through `X-Forwarded-For`.
 
 ## 29.5 Design questions Phase 4 must still resolve
 

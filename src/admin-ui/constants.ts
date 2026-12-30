@@ -5,3 +5,11 @@
  * from each other.
  */
 export const ADMIN_UI_ACTOR = 'admin-ui';
+
+export const SESSION_COOKIE_NAME = 'admin.sid';
+
+/** Hard limit on one login. Activity never extends it, so a stolen cookie always stops working. */
+export const ADMIN_SESSION_MAX_MS = 8 * 60 * 60 * 1000;
+
+/** A session with no requests for this long expires, even within `ADMIN_SESSION_MAX_MS`. */
+export const ADMIN_SESSION_IDLE_MS = 60 * 60 * 1000;

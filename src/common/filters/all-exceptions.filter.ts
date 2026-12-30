@@ -33,6 +33,10 @@ function defaultCode(statusCode: number): string {
     return 'INTERNAL_SERVER_ERROR';
   }
 
+  if (statusCode === 429) {
+    return 'RATE_LIMITED';
+  }
+
   return 'HTTP_ERROR';
 }
 

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { minutes, ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller';
 import { AdminUiModule } from './admin-ui/admin-ui.module';
 import { ClockModule } from './common/clock/clock.module';
@@ -26,6 +27,14 @@ import { StreamsModule } from './streams/streams.module';
 @Module({
   imports: [
     AppConfigModule,
+    // Counted per client IP and per route (PLAN.md §6.2); stricter limits sit on the routes that
+    // need them. Client IPs come from `trust proxy` in app.setup.ts.
+    // ponytail: counters live in memory, so they reset on restart and are per process. Fine for
+    // ecosystem.config.js's `instances: 1`; running more needs a shared ThrottlerStorage.
+    ThrottlerModule.forRoot({
+      throttlers: [{ ttl: minutes(1), limit: 100 }],
+      errorMessage: 'Too many requests. Retry later.',
+    }),
     ClockModule,
     PrismaModule,
     HealthModule,
@@ -47,6 +56,12 @@ import { StreamsModule } from './streams/streams.module';
   ],
   controllers: [AppController],
   providers: [
+    // Guards run in this order: throttling must come first so requests with a wrong admin key are
+    // counted, not just rejected.
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
     {
       provide: APP_GUARD,
       useClass: AdminKeyGuard,

@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -6,8 +7,8 @@ import connectPgSimple from 'connect-pg-simple';
 import session from 'express-session';
 import { Pool } from 'pg';
 import type { AppEnvironment } from '../config/env.validation';
+import { ADMIN_SESSION_IDLE_MS, SESSION_COOKIE_NAME } from './constants';
 
-const SESSION_MAX_AGE_MS = 8 * 60 * 60 * 1000;
 const PgSession = connectPgSimple(session);
 
 /**
@@ -33,17 +34,26 @@ export function configureAdminUiViews(app: NestExpressApplication): void {
   // An idle-client error with no listener is an unhandled 'error' event and crashes the process.
   pool.on('error', (error: Error) => Logger.error(`Session pool error: ${error.message}`));
 
+  // Signed with both secrets, so rotating either one logs everyone out. With SESSION_SECRET alone,
+  // sessions opened with a leaked ADMIN_API_KEY would survive replacing that key.
+  const cookieSecret = createHmac('sha256', config.get('SESSION_SECRET', { infer: true }))
+    .update(config.get('ADMIN_API_KEY', { infer: true }))
+    .digest('hex');
+
   app.use(
     session({
       store: new PgSession({ pool, tableName: 'session', createTableIfMissing: false }),
-      secret: config.get('SESSION_SECRET', { infer: true }),
+      secret: cookieSecret,
       resave: false,
       saveUninitialized: false,
-      name: 'admin.sid',
+      // Re-sends the cookie on every response, making `maxAge` an idle timeout. The hard limit is
+      // `adminUntil`, checked in admin-ui-session.guard.ts.
+      rolling: true,
+      name: SESSION_COOKIE_NAME,
       cookie: {
         httpOnly: true,
         sameSite: 'lax',
-        maxAge: SESSION_MAX_AGE_MS,
+        maxAge: ADMIN_SESSION_IDLE_MS,
         secure: config.get('NODE_ENV', { infer: true }) === 'production',
       },
     }),

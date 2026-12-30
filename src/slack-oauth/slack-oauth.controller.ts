@@ -1,5 +1,6 @@
 import { Controller, Get, HttpStatus, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { minutes, Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { Public } from '../common/decorators/public.decorator';
 import { hasText } from '../common/utils/text';
@@ -28,6 +29,7 @@ function escapeHtml(value: string): string {
  */
 @ApiTags('Slack OAuth')
 @Public()
+@Throttle({ default: { limit: 20, ttl: minutes(1) } })
 @Controller('slack')
 export class SlackOauthController {
   constructor(

@@ -1,10 +1,17 @@
 import { timingSafeEqual } from 'node:crypto';
-import { Body, Controller, Get, Post, Req, Res } from '@nestjs/common';
+import { promisify } from 'node:util';
+import { Body, Controller, Get, Inject, Logger, Post, Req, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { minutes, Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
+import { CLOCK, type Clock } from '../common/clock/clock';
 import { Public } from '../common/decorators/public.decorator';
 import { digest } from '../common/guards/admin-key.guard';
 import type { AppEnvironment } from '../config/env.validation';
+import { ADMIN_LOGIN_PATH, isAdminSession } from './admin-ui-session.guard';
+import { ADMIN_SESSION_MAX_MS, SESSION_COOKIE_NAME } from './constants';
+
+type SessionCallback = (error?: Error | null) => void;
 
 /**
  * Deliberately outside `AdminUiSessionGuard`'s protection — everything else in `admin-ui/` needs
@@ -15,11 +22,16 @@ import type { AppEnvironment } from '../config/env.validation';
 @Public()
 @Controller('admin')
 export class LoginController {
-  constructor(private readonly config: ConfigService<AppEnvironment, true>) {}
+  private readonly logger = new Logger(LoginController.name);
+
+  constructor(
+    private readonly config: ConfigService<AppEnvironment, true>,
+    @Inject(CLOCK) private readonly clock: Clock,
+  ) {}
 
   @Get('login')
   showLogin(@Req() request: Request, @Res() response: Response): void {
-    if (request.session.admin === true) {
+    if (isAdminSession(request, this.clock)) {
       response.redirect('/api/v1/admin/content');
       return;
     }
@@ -27,31 +39,36 @@ export class LoginController {
     response.render('login', { title: 'Log in', error: null });
   }
 
+  @Throttle({ default: { limit: 10, ttl: minutes(15) } })
   @Post('login')
-  login(
-    @Body('adminKey') adminKey: string | undefined,
+  async login(
+    // `unknown`: the urlencoded parser builds an object from `adminKey[x]=1`.
+    @Body('adminKey') adminKey: unknown,
     @Req() request: Request,
     @Res() response: Response,
-  ): void {
+  ): Promise<void> {
     const expected = digest(this.config.get('ADMIN_API_KEY', { infer: true }));
-    const supplied = digest(adminKey ?? '');
 
-    if (adminKey === undefined || !timingSafeEqual(expected, supplied)) {
-      // Nest pre-sets 201 as the default status for @Post() handlers before the handler body
-      // runs; render() doesn't override an already-set status code, so without this an error
-      // page would come back as HTTP 201.
-      response.status(200).render('login', { title: 'Log in', error: 'Invalid admin key.' });
+    if (typeof adminKey !== 'string' || !timingSafeEqual(expected, digest(adminKey))) {
+      this.logger.warn({ event: 'admin_login_failed', ip: request.ip });
+      response.status(401).render('login', { title: 'Log in', error: 'Invalid admin key.' });
       return;
     }
 
-    request.session.admin = true;
+    // A new session ID on login, so one known from before it is never the authenticated one.
+    await promisify((done: SessionCallback) => request.session.regenerate(done))();
+    request.session.adminUntil = this.clock.now().getTime() + ADMIN_SESSION_MAX_MS;
+    // express-session sends a redirect's headers before its own save finishes, so without this the
+    // browser can reach the next page before the session exists.
+    await promisify((done: SessionCallback) => request.session.save(done))();
     response.redirect('/api/v1/admin/content');
   }
 
   @Post('logout')
-  logout(@Req() request: Request, @Res() response: Response): void {
-    request.session.destroy(() => {
-      response.redirect('/api/v1/admin/login');
-    });
+  async logout(@Req() request: Request, @Res() response: Response): Promise<void> {
+    // A failure here must surface: the session would still be valid on the server.
+    await promisify((done: SessionCallback) => request.session.destroy(done))();
+    response.clearCookie(SESSION_COOKIE_NAME);
+    response.redirect(ADMIN_LOGIN_PATH);
   }
 }

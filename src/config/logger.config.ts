@@ -35,6 +35,9 @@ export function createLoggerConfig(
         paths: [
           'req.headers.x-admin-key',
           'req.headers.authorization',
+          // Either one is enough to take over an admin session.
+          'req.headers.cookie',
+          'res.headers["set-cookie"]',
           'req.body.adminApiKey',
           'req.body.botToken',
           'req.body.databaseUrl',

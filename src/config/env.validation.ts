@@ -52,9 +52,8 @@ const environmentSchema = Joi.object<AppEnvironment>({
   APP_BASE_URL: Joi.string().uri().default('http://localhost:3000'),
   DATABASE_URL: postgresUrl,
   ADMIN_API_KEY: Joi.string().min(32).required(),
-  // Signs the admin dashboard's session cookie (express-session). Unrelated to ADMIN_API_KEY,
-  // which the dashboard's login form still checks against to establish that session in the
-  // first place.
+  // Signs the admin dashboard's session cookie (express-session), combined with ADMIN_API_KEY so
+  // that changing either one logs everyone out (admin-ui.setup.ts). Must be a different value.
   SESSION_SECRET: Joi.string().min(32).required(),
   DEFAULT_TIMEZONE: timeZone.default('Africa/Cairo'),
   DEFAULT_LOCALE: Joi.string()

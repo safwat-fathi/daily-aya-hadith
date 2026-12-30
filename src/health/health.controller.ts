@@ -1,5 +1,6 @@
 import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 import { HealthCheck } from '@nestjs/terminus';
+import { SkipThrottle } from '@nestjs/throttler';
 import { Public } from '../common/decorators/public.decorator';
 import { DatabaseHealthIndicator } from './database-health.indicator';
 
@@ -19,6 +20,9 @@ interface ReadinessResponse extends LivenessResponse {
 export class HealthController {
   constructor(private readonly database: DatabaseHealthIndicator) {}
 
+  // Unlimited so a rate limit can never look like an outage. `ready` queries the database, so it
+  // keeps the default limit.
+  @SkipThrottle()
   @Get('live')
   @HealthCheck()
   liveness(): LivenessResponse {

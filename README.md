@@ -352,6 +352,7 @@ must have a committed migration. Production deployments should run `pnpm db:migr
 | `APP_BASE_URL`               | Optional, defaults to `http://localhost:3000` | Public application URL                                                      |
 | `DATABASE_URL`               | Required                                      | PostgreSQL connection URL                                                   |
 | `ADMIN_API_KEY`              | Required, minimum 32 characters               | Secret accepted through `X-Admin-Key`                                       |
+| `SESSION_SECRET`             | Required, minimum 32 characters               | Signs admin session cookies; changing it or `ADMIN_API_KEY` logs out all    |
 | `DEFAULT_TIMEZONE`           | Optional, defaults to `Africa/Cairo`          | Valid IANA timezone                                                         |
 | `DEFAULT_LOCALE`             | Optional, defaults to `ar`                    | Initial content locale                                                      |
 | `LOG_LEVEL`                  | Optional, defaults to `info`                  | Pino level: `fatal`, `error`, `warn`, `info`, `debug`, `trace`, or `silent` |
@@ -384,8 +385,8 @@ test and production logs are JSON when enabled. A valid inbound `X-Request-Id` o
 characters is propagated, otherwise the server generates one. The request ID is stored on
 every audit event.
 
-Admin keys, authorization headers, Slack tokens, and credential-shaped request fields are
-redacted. API errors use the normalized form:
+Admin keys, authorization headers, session cookies, Slack tokens, and credential-shaped request
+fields are redacted. API errors use the normalized form:
 
 ```json
 {
@@ -396,6 +397,20 @@ redacted. API errors use the normalized form:
   "requestId": "request-id"
 }
 ```
+
+### Rate limits
+
+Limits are counted per client IP and per route. Exceeding one returns `429 RATE_LIMITED` with a
+`Retry-After` header in seconds.
+
+| Route                                        | Limit                      |
+| -------------------------------------------- | -------------------------- |
+| Default                                      | 100 requests per minute    |
+| `POST /admin/login`                          | 10 requests per 15 minutes |
+| `/slack/install` and `/slack/oauth/callback` | 20 requests per minute     |
+| `/health/live`                               | None                       |
+
+In Slack, `/aya` and `/hadith` share a limit of one request per user every 10 seconds.
 
 ## Database
 

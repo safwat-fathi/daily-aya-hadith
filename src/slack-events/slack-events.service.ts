@@ -52,6 +52,10 @@ const UNSUBSCRIBE_TEXT =
   'You are unsubscribed from Daily Aya & Hadith. Send `/subscribe` to resume.';
 const FAILURE_TEXT = 'Sorry — that could not be processed right now. Please try again in a moment.';
 const CONTENT_TOO_LARGE_TEXT = "That item can't be displayed here right now — please try again.";
+const COOLDOWN_TEXT = 'Please wait a few seconds before asking for another one.';
+
+/** Minimum gap between one person's `/aya`/`/hadith` requests, shared by both commands. */
+const INSTANT_CONTENT_COOLDOWN_MS = 10_000;
 
 // Mirror `UserSubscriber`'s own `@default`s (prisma/schema.prisma), so a subscriber with no row
 // yet sees exactly what they'd get if one were created right now.
@@ -78,6 +82,8 @@ export class SlackEventsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SlackEventsService.name);
   private readonly appToken: string | undefined;
   private client: SocketModeClient | null = null;
+  /** `teamId:userId` → when they last requested instant content. In memory: one process owns the socket. */
+  private readonly lastInstantContentAt = new Map<string, number>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -134,15 +140,28 @@ export class SlackEventsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async onSlashCommand({ body, ack }: SlashCommandEnvelope): Promise<void> {
-    // Acknowledge first: Slack shows "the app did not respond" after three seconds.
-    await ack();
-
     const command = body?.command;
     const userId = body?.user_id;
     const teamId = body?.team_id;
     // Slack always sends `text`, but it's legitimately empty for a bare `/settings` — no
     // `hasText` gate here, unlike the identity fields above.
     const text = typeof body?.text === 'string' ? body.text : '';
+    const isInstantContent = command === '/aya' || command === '/hadith';
+
+    // Answered through the ack itself, which costs none of the workspace's message quota — the
+    // quota scheduled deliveries share, and the reason this limit exists.
+    if (
+      isInstantContent &&
+      hasText(userId) &&
+      hasText(teamId) &&
+      this.isCoolingDown(`${teamId}:${userId}`)
+    ) {
+      await ack({ response_type: 'ephemeral', text: COOLDOWN_TEXT });
+      return;
+    }
+
+    // Acknowledge before any I/O: Slack shows "the app did not respond" after three seconds.
+    await ack();
 
     if (!hasText(command) || !hasText(userId) || !hasText(teamId)) {
       return;
@@ -158,13 +177,31 @@ export class SlackEventsService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    if (command === '/aya' || command === '/hadith') {
+    if (isInstantContent) {
       await this.handleInstantContent(
         teamId,
         userId,
         command === '/aya' ? ContentType.AYAH : ContentType.HADITH,
       );
     }
+  }
+
+  /** Starts the caller's cooldown unless one is already running. Expired entries are swept here. */
+  private isCoolingDown(key: string): boolean {
+    const now = this.clock.now().getTime();
+
+    for (const [entry, at] of this.lastInstantContentAt) {
+      if (now - at >= INSTANT_CONTENT_COOLDOWN_MS) {
+        this.lastInstantContentAt.delete(entry);
+      }
+    }
+
+    if (this.lastInstantContentAt.has(key)) {
+      return true;
+    }
+
+    this.lastInstantContentAt.set(key, now);
+    return false;
   }
 
   private async onMessage({ event, body, ack }: MessageEnvelope): Promise<void> {

@@ -56,7 +56,7 @@ Every route requires auth, but there are two independent mechanisms living side 
 - **Server-rendered admin dashboard** (`src/admin-ui/`, views in `views/*.ejs`) — every
   controller in this module is `@Public()` (so it bypasses `AdminKeyGuard`, since HTML
   navigation/forms can't send a custom header) and instead protected by `AdminUiSessionGuard`,
-  which checks an `express-session` flag set by `LoginController` after checking the same
+  which checks an `express-session` login set by `LoginController` after checking the same
   `ADMIN_API_KEY` value through the login form. Session state lives in Postgres via
   `connect-pg-simple` against the `Session` model (raw SQL, not Prisma — see
   `admin-ui.setup.ts`).
@@ -64,6 +64,25 @@ Every route requires auth, but there are two independent mechanisms living side 
 Both mechanisms ultimately trust `ADMIN_API_KEY`; they just carry it differently (header vs.
 cookie-backed session). When adding an admin-ui route, mark it `@Public()` + guard with
 `AdminUiSessionGuard`; when adding a JSON API route, do neither and let the global guard apply.
+
+Admin sessions end 8 hours after login (`adminUntil`, checked by `isAdminSession()`) or after 1 hour
+idle (the rolling cookie `maxAge`), whichever comes first. The cookie is signed with both
+`SESSION_SECRET` and `ADMIN_API_KEY`, so changing either logs everyone out.
+
+### Rate limiting and security headers
+
+- **HTTP** — `ThrottlerGuard` runs globally, before `AdminKeyGuard`, at 100 requests/minute per IP
+  and route. `@Throttle` tightens admin login (10 per 15 minutes) and the Slack OAuth routes
+  (20/minute); `/health/live` is exempt. Counters are in memory, so more than one process needs a
+  shared store.
+- **Never leave a per-IP limit on inbound Slack HTTP endpoints** (`slack/events`, `slack/commands`,
+  planned in `MARKETPLACE_SUBMISSION.md`): every workspace arrives from Slack's shared IPs, so
+  they'd use up one limit together. Mark them `@SkipThrottle()` and rely on signature verification.
+- **`/aya` and `/hadith`** — one request per user every 10 seconds, enforced in
+  `SlackEventsService`, since Socket Mode bypasses HTTP guards.
+- **Helmet** (`app.setup.ts`) covers every response, with a Content-Security-Policy on
+  `/api/v1/admin` only. Admin views therefore can't use inline scripts or `on*` attributes — put
+  the code in `public/admin.js`.
 
 ### Content lifecycle and review gate
 
