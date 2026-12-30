@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CLOCK, type Clock } from '../common/clock/clock';
+import { errorFields } from '../common/utils/error-fields';
 import { hasText } from '../common/utils/text';
 import type { AppEnvironment } from '../config/env.validation';
 import {
@@ -273,7 +274,8 @@ export class QuranFoundationClient {
         },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-    } catch {
+    } catch (error) {
+      this.logger.warn({ event: 'quran_foundation_unreachable', path, ...errorFields(error) });
       throw quranFoundationRequestFailed(normalizeQuranFoundationNetworkError());
     }
 

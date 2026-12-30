@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { CLOCK, type Clock } from '../common/clock/clock';
+import { errorFields } from '../common/utils/error-fields';
 import type { AppEnvironment } from '../config/env.validation';
 import { DeliveryOrchestratorService } from '../deliveries/delivery-orchestrator.service';
 import { StreamsService } from '../streams/streams.service';
@@ -46,7 +47,7 @@ export class SchedulerService implements OnModuleInit {
       this.tick().catch((error: unknown) => {
         this.logger.error({
           event: 'scheduler_tick_unhandled_error',
-          error: error instanceof Error ? error.message : String(error),
+          ...errorFields(error),
         });
       });
     }, this.intervalMinutes * 60_000);
@@ -65,20 +66,31 @@ export class SchedulerService implements OnModuleInit {
 
     this.logger.log({ event: 'scheduler_tick_started', dueCount: due.length });
 
+    let errorCount = 0;
+
     for (const { stream, subscriber } of due) {
       try {
         await this.orchestrator.deliverToSubscriber(stream, subscriber, nowUtc);
       } catch (error) {
         // One subscriber's failure must never abort the rest of the tick (§11.3).
+        errorCount += 1;
         this.logger.error({
           event: 'scheduled_delivery_unhandled_error',
           streamId: stream.id,
           subscriberId: subscriber.id,
-          error: error instanceof Error ? error.message : String(error),
+          ...errorFields(error),
         });
       }
     }
 
     await this.orchestrator.retrySweep(nowUtc);
+
+    // A started tick with no matching completed one means it died or hit the lock's time limit.
+    this.logger.log({
+      event: 'scheduler_tick_completed',
+      dueCount: due.length,
+      errorCount,
+      durationMs: this.clock.now().getTime() - nowUtc.getTime(),
+    });
   }
 }

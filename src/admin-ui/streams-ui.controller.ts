@@ -10,7 +10,7 @@ import { AdminUiSessionGuard } from './admin-ui-session.guard';
 import { ADMIN_UI_ACTOR } from './constants';
 import { str } from './content-form.helpers';
 import { validateFormDto } from './dto-form';
-import { extractErrorMessage, readFlash, setFlash } from './flash';
+import { extractErrorMessage, fallbackTo, readFlash, setFlash } from './flash';
 
 const BASE = '/api/v1/admin/streams';
 
@@ -115,7 +115,9 @@ export class StreamsUiController {
   ): Promise<void> {
     const stream = await this.streamsService.getById(id);
     const workspaces = await this.workspacesService.list({ page: 1, limit: 100 });
-    const nextContent = await this.streamsService.previewNextContent(id).catch(() => null);
+    const nextContent = await this.streamsService
+      .previewNextContent(id)
+      .catch(fallbackTo(null, 'next_content'));
 
     response.render('streams/form', {
       title: stream.name,

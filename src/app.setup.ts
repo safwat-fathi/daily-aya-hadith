@@ -36,7 +36,10 @@ export function configureApplication(app: NestExpressApplication): void {
   // the installed `@nestjs/platform-express` rather than assumed, so no override is added here.
   app.setGlobalPrefix('api/v1', {
     exclude: [
-      { path: '', method: RequestMethod.GET },
+      // The landing page. Written `{/}` rather than '' or '/' because Nest before 11.2.8, on seeing
+      // a bare root path here, registers global middleware for `/` alone — which silently turned
+      // off request logging and request IDs everywhere else. Use '' again after upgrading.
+      { path: '{/}', method: RequestMethod.GET },
       { path: 'health/live', method: RequestMethod.GET },
       { path: 'health/ready', method: RequestMethod.GET },
       // Public legal/support pages must live at the root: the footer, sitemap and Google index

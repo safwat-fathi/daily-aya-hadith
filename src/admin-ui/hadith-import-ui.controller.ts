@@ -9,7 +9,7 @@ import {
 } from '../hadith-api/hadith-import.service';
 import { AdminUiSessionGuard } from './admin-ui-session.guard';
 import { ADMIN_UI_ACTOR } from './constants';
-import { extractErrorMessage, readFlash, setFlash } from './flash';
+import { extractErrorMessage, fallbackTo, readFlash, setFlash } from './flash';
 
 const MIN_COUNT = 1;
 const MAX_COUNT = 100;
@@ -68,7 +68,9 @@ export class HadithImportUiController {
 
   @Get()
   async show(@Req() request: Request, @Res() response: Response): Promise<void> {
-    const next: HadithImportPreview | null = await this.importService.peekNext().catch(() => null);
+    const next: HadithImportPreview | null = await this.importService
+      .peekNext()
+      .catch(fallbackTo(null, 'next_hadith'));
 
     response.render('hadith-import/index', {
       title: 'Import from HadeethEnc',

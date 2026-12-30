@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -15,6 +15,8 @@ import { PrismaService } from '../prisma/prisma.service';
  */
 @Injectable()
 export class SchedulerLockService {
+  private readonly logger = new Logger(SchedulerLockService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   /**
@@ -32,6 +34,9 @@ export class SchedulerLockService {
         `;
 
         if (rows[0]?.locked !== true) {
+          // Harmless once; repeated, it means ticks take longer than their interval or a second
+          // process is running.
+          this.logger.warn({ event: 'scheduler_lock_busy', lockId });
           return;
         }
 

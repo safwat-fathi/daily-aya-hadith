@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { errorFields } from '../common/utils/error-fields';
 import {
   normalizeHadithApiHttpError,
   normalizeHadithApiNetworkError,
@@ -80,7 +81,8 @@ export class HadithApiClient {
       response = await fetch(`${API_BASE}${path}?${query.toString()}`, {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-    } catch {
+    } catch (error) {
+      this.logger.warn({ event: 'hadith_api_unreachable', path, ...errorFields(error) });
       throw hadithApiRequestFailed(normalizeHadithApiNetworkError());
     }
 

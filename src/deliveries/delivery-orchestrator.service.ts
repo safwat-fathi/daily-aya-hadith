@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { KnownBlock } from '@slack/types';
 import { DateTime } from 'luxon';
 import { CLOCK, type Clock } from '../common/clock/clock';
+import { errorFields } from '../common/utils/error-fields';
 import { toInputJsonArray } from '../common/utils/prisma-json';
 import { localDateFor, parseSendTime } from '../common/utils/schedule-time';
 import { Prisma } from '../generated/prisma/client';
@@ -128,6 +129,13 @@ export class DeliveryOrchestratorService {
       },
     });
 
+    if (staleSending.length > 0) {
+      this.logger.warn({
+        event: 'delivery_interrupted_sends_found',
+        deliveryIds: staleSending.map((delivery) => delivery.id),
+      });
+    }
+
     for (const delivery of [...eligibleFailed, ...staleSending]) {
       try {
         await this.sendDelivery(delivery.id);
@@ -135,7 +143,7 @@ export class DeliveryOrchestratorService {
         this.logger.error({
           event: 'delivery_retry_sweep_unhandled_error',
           deliveryId: delivery.id,
-          error: error instanceof Error ? error.message : String(error),
+          ...errorFields(error),
         });
       }
     }
@@ -370,6 +378,17 @@ export class DeliveryOrchestratorService {
       return;
     }
 
+    const context = {
+      deliveryId,
+      runId: run.id,
+      streamId: run.streamId,
+      workspaceId: run.stream.workspaceId,
+      subscriberId: subscriber.id,
+      contentId: run.contentId,
+      deliveryLocalDate: run.deliveryLocalDate.toISOString(),
+      attemptCount,
+    };
+
     try {
       const result = await this.slackGateway.postMessage(run.stream.workspaceId, {
         channel: subscriber.slackUserId,
@@ -393,11 +412,8 @@ export class DeliveryOrchestratorService {
 
       this.logger.log({
         event: 'delivery_sent',
-        deliveryId,
-        runId: run.id,
-        streamId: run.streamId,
-        subscriberId: subscriber.id,
-        attemptCount,
+        ...context,
+        durationMs: this.clock.now().getTime() - startedAt.getTime(),
       });
     } catch (error) {
       const normalized = this.normalizeFailure(error);
@@ -423,13 +439,12 @@ export class DeliveryOrchestratorService {
 
       this.logger.warn({
         event: 'delivery_failed',
-        deliveryId,
-        runId: run.id,
-        streamId: run.streamId,
-        subscriberId: subscriber.id,
-        attemptCount,
+        ...context,
         errorCode: normalized.code,
         retryable: normalized.retryable,
+        // Null means nobody will try again: this person misses today's content.
+        nextRetryAt,
+        durationMs: this.clock.now().getTime() - startedAt.getTime(),
       });
     }
   }
@@ -441,7 +456,7 @@ export class DeliveryOrchestratorService {
 
     this.logger.error({
       event: 'delivery_unexpected_error',
-      error: error instanceof Error ? error.message : String(error),
+      ...errorFields(error),
     });
 
     return {

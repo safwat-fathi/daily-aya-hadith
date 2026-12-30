@@ -37,12 +37,16 @@ export class HealthController {
   async readiness(): Promise<ReadinessResponse> {
     try {
       await this.database.ping();
-    } catch {
-      throw new ServiceUnavailableException({
-        statusCode: 503,
-        code: 'DATABASE_NOT_READY',
-        message: 'Database readiness check failed.',
-      });
+    } catch (error) {
+      throw new ServiceUnavailableException(
+        {
+          statusCode: 503,
+          code: 'DATABASE_NOT_READY',
+          message: 'Database readiness check failed.',
+        },
+        // Logged by AllExceptionsFilter, never sent to the caller.
+        { cause: error },
+      );
     }
 
     return {

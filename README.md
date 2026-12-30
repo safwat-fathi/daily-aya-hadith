@@ -281,7 +281,7 @@ row (`src/slack-oauth/`) — there is no env-var bot token to configure by hand.
 7. Generate `SLACK_TOKEN_ENCRYPTION_KEY` with `openssl rand -base64 32` (must decode to exactly
    32 bytes) — this is the key `TokenCipherService` uses to encrypt every workspace's bot token
    at rest, and also (via HKDF) to sign the OAuth `state` parameter.
-8. Start (or restart) the app and confirm the log line `Connected to Slack Socket Mode.`
+8. Start (or restart) the app and confirm a `slack_socket_connected` log event (needs `LOG_LEVEL=info` or lower).
 9. Visit `${APP_BASE_URL}/api/v1/slack/install` (or share that link) to install into a workspace.
    The callback creates the `SlackWorkspace` row, encrypts its bot token, and provisions a
    default `DAILY` / `AYAH` stream automatically — nothing to configure by hand afterward.
@@ -383,10 +383,35 @@ environment variables: retries are the delivery records' responsibility, not the
 `nestjs-pino` provides request-scoped structured logging. Development logs use `pino-pretty`;
 test and production logs are JSON when enabled. A valid inbound `X-Request-Id` of at most 128
 characters is propagated, otherwise the server generates one. The request ID is stored on
-every audit event.
+every audit event, returned as `X-Request-Id`, and included in every error response, so a reported
+error can be matched to its log lines.
 
-Admin keys, authorization headers, session cookies, Slack tokens, and credential-shaped request
-fields are redacted. API errors use the normalized form:
+Each request logs one line with its method, path, status and duration. Request headers and bodies
+are never logged, the Slack OAuth `code` and `state` are redacted, and the client IP is logged only
+for failed logins and for `401` and `429` responses. Successful health probes are not logged.
+
+| Level   | Used for                                                                               |
+| ------- | -------------------------------------------------------------------------------------- |
+| `fatal` | `process_crashed`: the process is about to exit                                        |
+| `error` | `5xx` responses and unexpected errors, with a stack trace                              |
+| `warn`  | Other `4xx` responses, failed Slack sends, failed logins, unreachable import APIs      |
+| `info`  | Everything else, including `404`s, sent deliveries, scheduler ticks and Slack commands |
+
+`LOG_LEVEL=warn` hides the `info` lines, which are the ones that show something has _stopped_
+happening. Events worth searching for:
+
+| Event                              | Meaning                                                               |
+| ---------------------------------- | --------------------------------------------------------------------- |
+| `request_failed`                   | A `5xx`, with the stack trace and cause. Same request ID as the reply |
+| `slack_event_failed`               | A Slack command or message hit an unexpected error                    |
+| `slack_socket_reconnecting`        | Routine if `slack_socket_connected` follows; otherwise it is offline  |
+| `scheduler_tick_completed`         | Missing after a `scheduler_tick_started`: the tick died or timed out  |
+| `scheduler_lock_busy`              | Repeated: ticks overrun their interval, or two processes are running  |
+| `delivery_failed`                  | `nextRetryAt: null` means it won't be retried                         |
+| `delivery_interrupted_sends_found` | Sends cut off by a crash or restart, now being retried                |
+| `admin_ui_action_failed`           | An unexpected error behind a dashboard error banner                   |
+
+API errors use the normalized form:
 
 ```json
 {

@@ -4,6 +4,7 @@ import { SchedulerRegistry } from '@nestjs/schedule';
 import { AuditAction, AuditEntityType } from '../audit/audit.constants';
 import { AuditService } from '../audit/audit.service';
 import { CLOCK, type Clock } from '../common/clock/clock';
+import { errorFields } from '../common/utils/error-fields';
 import type { AppEnvironment } from '../config/env.validation';
 import { PrismaService } from '../prisma/prisma.service';
 import { SchedulerLockService } from '../scheduler/scheduler.lock';
@@ -57,7 +58,7 @@ export class WorkspacePurgeService implements OnModuleInit {
       this.tick().catch((error: unknown) => {
         this.logger.error({
           event: 'workspace_purge_tick_unhandled_error',
-          error: error instanceof Error ? error.message : String(error),
+          ...errorFields(error),
         });
       });
     }, this.intervalMinutes * 60_000);
@@ -108,7 +109,7 @@ export class WorkspacePurgeService implements OnModuleInit {
         this.logger.error({
           event: 'workspace_purge_failed',
           workspaceId: workspace.id,
-          error: error instanceof Error ? error.message : String(error),
+          ...errorFields(error),
         });
       }
     }

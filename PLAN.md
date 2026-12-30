@@ -2237,6 +2237,10 @@ Redact:
 - Admin keys.
 - Database credentials.
 - Authorization headers.
+- Session cookies.
+- The Slack OAuth `code` and `state` query parameters.
+
+Client IP addresses are personal data: log them only for failed logins and for `401` and `429` responses.
 
 Religious content itself is not secret, but avoid logging complete message bodies on every request. Log content and delivery IDs instead.
 

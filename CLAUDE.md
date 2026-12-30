@@ -170,7 +170,13 @@ screens (`views/quran-import/`, `views/hadith-import/`). Each keeps a singleton 
   Production startup fails if this is non-zero (enforced in `env.validation.ts`, since a runtime
   check "can be missed").
 - **`common/filters/all-exceptions.filter.ts`** — normalizes every error response to
-  `{ statusCode, code, message, details?, requestId }`.
+  `{ statusCode, code, message, details?, requestId }`, and logs every 5xx with its stack.
+- **Logging** (`config/logger.config.ts`, `common/utils/error-fields.ts`) — log caught errors as
+  `logger.error({ event: 'snake_case', ...ids, ...errorFields(error) })`, never the error object
+  itself: pino prints all its properties, which can include a bearer token. Never swallow an error
+  with an empty `catch`; admin-ui pages use `fallbackTo()` from `flash.ts`. Request lines are an
+  allowlist, so headers and bodies stay out. In `setGlobalPrefix`'s `exclude`, the root path must
+  stay `{/}`: with `''` or `'/'`, Nest before 11.2.8 silently stops logging every other route.
 - **`config/env.validation.ts`** — single source of truth for every env var, validated via Joi at
   startup (`Joi.unknown(true)` — unrecognized vars are ignored, not rejected). Read this file
   rather than `.env.example` when you need to know what's actually required vs. optional and why.

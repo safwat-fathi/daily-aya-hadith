@@ -5,6 +5,7 @@ import { AuditAction, AuditEntityType } from '../audit/audit.constants';
 import { AuditService } from '../audit/audit.service';
 import type { AppEnvironment } from '../config/env.validation';
 import { CLOCK, type Clock } from '../common/clock/clock';
+import { errorFields } from '../common/utils/error-fields';
 import { isIanaTimeZone } from '../common/validators/is-iana-timezone.validator';
 import { SEND_TIME_PATTERN } from '../common/utils/schedule-time';
 import { hasText } from '../common/utils/text';
@@ -109,33 +110,49 @@ export class SlackEventsService implements OnModuleInit, OnModuleDestroy {
 
     this.client = new SocketModeClient({ appToken: this.appToken, logLevel: LogLevel.ERROR });
 
-    // `void` because the emitter expects a synchronous listener; the promise is handled inside.
+    // `void` because the emitter expects a synchronous listener; `guard` handles the promise.
     this.client.on('slash_commands', (envelope: SlashCommandEnvelope) => {
-      void this.onSlashCommand(envelope);
+      void this.guard('slash_commands', this.onSlashCommand(envelope));
     });
 
     this.client.on('message', (envelope: MessageEnvelope) => {
-      void this.onMessage(envelope);
+      void this.guard('message', this.onMessage(envelope));
     });
 
     // Fired when a workspace admin removes the app from Slack's side. `tokens_revoked` (partial
     // token revocation, e.g. a single user's grant) is deliberately not handled here — this only
     // reacts to the whole-workspace uninstall signal.
     this.client.on('app_uninstalled', (envelope: AppUninstalledEnvelope) => {
-      void this.onAppUninstalled(envelope);
+      void this.guard('app_uninstalled', this.onAppUninstalled(envelope));
     });
+
+    // Slack replaces the connection every few hours, so a pair of these is routine. Reconnecting
+    // with no connected after it means the bot is no longer hearing anyone.
+    this.client.on('connected', () => this.logger.log({ event: 'slack_socket_connected' }));
+    this.client.on('reconnecting', () => this.logger.log({ event: 'slack_socket_reconnecting' }));
 
     try {
       await this.client.start();
-      this.logger.log('Connected to Slack Socket Mode.');
     } catch (error) {
-      this.logger.error('Failed to start Slack Socket Mode', error);
+      this.logger.error({ event: 'slack_socket_start_failed', ...errorFields(error) });
     }
   }
 
   async onModuleDestroy(): Promise<void> {
     if (this.client) {
       await this.client.disconnect();
+    }
+  }
+
+  /**
+   * Nothing awaits the event handlers, so an error escaping one is an unhandled rejection and ends
+   * the process: a moment of database trouble during any slash command would take the bot down.
+   */
+  private async guard(slackEvent: string, handled: Promise<void>): Promise<void> {
+    try {
+      await handled;
+    } catch (error) {
+      this.logger.error({ event: 'slack_event_failed', slackEvent, ...errorFields(error) });
     }
   }
 
@@ -156,6 +173,12 @@ export class SlackEventsService implements OnModuleInit, OnModuleDestroy {
       hasText(teamId) &&
       this.isCoolingDown(`${teamId}:${userId}`)
     ) {
+      this.logger.log({
+        event: 'slack_command_rate_limited',
+        command,
+        slackTeamId: teamId,
+        slackUserId: userId,
+      });
       await ack({ response_type: 'ephemeral', text: COOLDOWN_TEXT });
       return;
     }
@@ -166,6 +189,13 @@ export class SlackEventsService implements OnModuleInit, OnModuleDestroy {
     if (!hasText(command) || !hasText(userId) || !hasText(teamId)) {
       return;
     }
+
+    this.logger.log({
+      event: 'slack_command_received',
+      command,
+      slackTeamId: teamId,
+      slackUserId: userId,
+    });
 
     if (command === '/subscribe' || command === '/unsubscribe') {
       await this.handleSubscriptionToggle(teamId, userId, command === '/subscribe');
@@ -604,8 +634,12 @@ export class SlackEventsService implements OnModuleInit, OnModuleDestroy {
   ): Promise<void> {
     try {
       await this.reply(workspaceId, slackUserId, message);
-    } catch {
-      this.logger.warn({ event: 'slack_failure_notice_undeliverable', slackUserId });
+    } catch (error) {
+      this.logger.warn({
+        event: 'slack_failure_notice_undeliverable',
+        slackUserId,
+        ...errorFields(error),
+      });
     }
   }
 }

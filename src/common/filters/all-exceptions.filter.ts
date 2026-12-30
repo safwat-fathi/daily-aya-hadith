@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Prisma } from '../../generated/prisma/client';
+import { errorFields } from '../utils/error-fields';
 
 interface ErrorPayload {
   code?: unknown;
@@ -113,7 +114,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     // the response again here would crash the process with ERR_HTTP_HEADERS_SENT.
     if (response.headersSent) {
       this.logger.debug(
-        { method: request.method, url: request.originalUrl },
+        { method: request.method, path: request.path },
         'Response already sent; skipping error write',
       );
       return;
@@ -153,12 +154,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (statusCode >= 500) {
       this.logger.error(
         {
-          error: exception instanceof Error ? exception.message : 'Unknown error',
+          event: 'request_failed',
           method: request.method,
+          // Not `originalUrl`: a failed Slack install would log its OAuth code.
+          path: request.path,
+          statusCode,
+          code: normalized.code,
+          details,
           requestId,
-          url: request.originalUrl,
+          ...errorFields(exception),
         },
-        'Unhandled request error',
+        'Request failed',
       );
     }
 

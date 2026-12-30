@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CLOCK, type Clock } from '../common/clock/clock';
+import { errorFields } from '../common/utils/error-fields';
 import { hasText } from '../common/utils/text';
 import type { AppEnvironment } from '../config/env.validation';
 import {
@@ -98,7 +99,8 @@ export class QuranFoundationTokenService {
         body: 'grant_type=client_credentials&scope=content',
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-    } catch {
+    } catch (error) {
+      this.logger.warn({ event: 'quran_foundation_token_unreachable', ...errorFields(error) });
       throw quranFoundationRequestFailed(normalizeQuranFoundationNetworkError());
     }
 

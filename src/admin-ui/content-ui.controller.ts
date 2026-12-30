@@ -18,7 +18,7 @@ import { AdminUiSessionGuard } from './admin-ui-session.guard';
 import { ADMIN_UI_ACTOR } from './constants';
 import { buildPayloadFromForm, buildSourcesFromForm, str } from './content-form.helpers';
 import { validateFormDto } from './dto-form';
-import { extractErrorMessage, readFlash, setFlash } from './flash';
+import { extractErrorMessage, fallbackTo, readFlash, setFlash } from './flash';
 
 const BASE = '/api/v1/admin/content';
 
@@ -147,7 +147,7 @@ export class ContentUiController {
     const approvalIssues = await this.previewService
       .preview(id)
       .then((result) => result.approvalIssues)
-      .catch(() => []);
+      .catch(fallbackTo([], 'approval_issues'));
 
     response.render('content/detail', {
       title: content.title ?? content.type,
