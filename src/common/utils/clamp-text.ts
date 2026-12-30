@@ -11,6 +11,10 @@ const TRUNCATION_MARKER = ' […truncated — edit before approving]';
  * confirmed live against 1:1 ("...the Entirely Merciful, the Especially Merciful.<sup
  * foot_note=227141>2</sup>"). Those are removed whole (tag *and* footnote digit), not just
  * unwrapped, or the digit is left stranded mid-sentence (e.g. "Lord 1 of the worlds").
+ *
+ * Text with no letter in it counts as absent. Quran.Foundation has served a bare `×`, `*` or `-`
+ * as the As-Sa'di tafsir of verses it had no entry for (2:52, 2:53, 2:103, 23:38); stored as-is,
+ * that placeholder was approved and sent to subscribers as if it were the tafsir.
  */
 export function stripHtml(value: string | undefined): string | undefined {
   if (value === undefined) {
@@ -23,7 +27,7 @@ export function stripHtml(value: string | undefined): string | undefined {
     .replace(/\s+/g, ' ')
     .trim();
 
-  return stripped.length > 0 ? stripped : undefined;
+  return /\p{L}/u.test(stripped) ? stripped : undefined;
 }
 
 /**
