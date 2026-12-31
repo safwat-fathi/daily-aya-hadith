@@ -22,7 +22,8 @@
     "db:migrate:dev": "prisma migrate dev",
     "db:status": "prisma migrate status",
     "db:reset": "prisma migrate reset --force",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "hadith:backfill-word-meanings": "node dist/hadith-api/backfill-word-meanings.js"
   },
   "dependencies": {
     "@nestjs/common": "11.1.28",

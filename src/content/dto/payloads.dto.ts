@@ -208,6 +208,17 @@ export class HadithPayloadDto {
   @MaxLength(LONG_TEXT_MAX_LENGTH, { each: true })
   lessonsTranslation?: string[];
 
+  @ApiPropertyOptional({
+    type: () => [WordMeaningDto],
+    description: 'Arabic explanations of difficult words; shown only in the Arabic render.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => WordMeaningDto)
+  wordMeanings?: WordMeaningDto[];
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

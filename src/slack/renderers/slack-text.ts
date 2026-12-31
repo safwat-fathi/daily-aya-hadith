@@ -55,6 +55,25 @@ export function textList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter(hasText) : [];
 }
 
+/** `word — meaning` lines from a stored `wordMeanings` array, shared by the ayah and hadith
+ * renderers. PLAN.md §5.4: word meanings exist to benefit the reader; half an entry does not. */
+export function wordMeaningList(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.flatMap((entry: unknown) => {
+    if (!isPlainObject(entry)) {
+      return [];
+    }
+
+    const word = text(entry.word);
+    const meaning = text(entry.meaning);
+
+    return word !== undefined && meaning !== undefined ? [`${word} — ${meaning}`] : [];
+  });
+}
+
 export function numberText(value: unknown): string | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? String(value) : undefined;
 }

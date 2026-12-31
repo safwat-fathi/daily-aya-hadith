@@ -15,6 +15,7 @@ import {
   isPlainObject,
   joinParts,
   text,
+  wordMeaningList,
 } from './slack-text';
 
 /**
@@ -111,7 +112,7 @@ export class AyahRenderer implements ContentRenderer {
     builder.labelled(tafsirLabel, text(payload.conciseTafsir));
 
     if (locale !== 'ar') {
-      builder.bullets(labels.wordMeanings, this.wordMeanings(payload));
+      builder.bullets(labels.wordMeanings, wordMeaningList(payload.wordMeanings));
     }
 
     builder.labelled(labels.sababAlNuzul, this.sababAlNuzul(payload, labels));
@@ -137,24 +138,6 @@ export class AyahRenderer implements ContentRenderer {
       surahNameArabic: text(payload.surahNameArabic),
       surahNameEnglish: text(payload.surahNameEnglish),
       ayahNumber: finiteNumber(payload.ayahNumber),
-    });
-  }
-
-  private wordMeanings(payload: AyahPayloadDto): string[] {
-    if (!Array.isArray(payload.wordMeanings)) {
-      return [];
-    }
-
-    return payload.wordMeanings.flatMap((entry) => {
-      if (!isPlainObject(entry)) {
-        return [];
-      }
-
-      const word = text(entry.word);
-      const meaning = text(entry.meaning);
-
-      // PLAN.md §5.4: word meanings exist to benefit the reader; half an entry does not.
-      return word !== undefined && meaning !== undefined ? [`${word} — ${meaning}`] : [];
     });
   }
 

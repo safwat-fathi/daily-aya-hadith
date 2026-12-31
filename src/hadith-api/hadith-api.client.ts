@@ -36,7 +36,8 @@ export interface RawHadeethListItem {
 /** Fields this app actually reads from `/hadeeths/one/` and `/hadeeths/multiple/`. `hadeeth_intro`
  * exists on the real response too but is deliberately never read — see
  * `HADITH_PAYLOAD mapping` notes in `hadith-import.service.ts`. `reference` is only present when
- * `language=ar` was requested — absent entirely from the `language=en` response. */
+ * `language=ar` was requested — absent entirely from the `language=en` response. So is
+ * `words_meanings`, which is Arabic-only (the `en` response repeats it as `words_meanings_ar`). */
 export interface RawHadeethDetail {
   id: string;
   hadeeth: string;
@@ -45,6 +46,7 @@ export interface RawHadeethDetail {
   explanation?: string;
   hints?: string[];
   reference?: string;
+  words_meanings?: { word?: string; meaning?: string }[];
 }
 
 export interface HadeethListPage {

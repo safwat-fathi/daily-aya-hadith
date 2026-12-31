@@ -165,6 +165,17 @@ Approved content is not edited in place. `POST /content/:id/revise` creates a ne
 linked to the root item through `parentContentId` with an incremented `version`, preserving
 the original and its delivery history.
 
+Hadiths imported before word meanings were stored can get them with a one-off command, run after
+`pnpm build` against the database in `DATABASE_URL`:
+
+```bash
+pnpm hadith:backfill-word-meanings           # Dry run: report what would change
+pnpm hadith:backfill-word-meanings --apply   # Save
+```
+
+It fetches the meanings from HadeethEnc and replaces each hadith with a new version that is already
+`APPROVED`, archiving the old one. Nothing else in the hadith changes, and it is safe to run again.
+
 ### Rendering and preview
 
 `GET /content/:id/preview` returns the exact Slack message an item would produce, without
@@ -207,8 +218,10 @@ Renderer guarantees:
   scope qualifier only when the stored boolean states it.
 - A source URL becomes a link only when it parses as `http`/`https`; otherwise the citation is
   plain text and `render.url_not_linkable` is reported.
+- A hadith imported from HadeethEnc is credited as HadeethEnc.com, with a link to its page in the
+  reader's language. The link is built from the stored hadith number, not stored on the source.
 
-Renderer versions (`ayah-v2`, `hadith-v2`, `companion-story-v1`, `blessing-reminder-v1`) are
+Renderer versions (`ayah-v2`, `hadith-v3`, `companion-story-v1`, `blessing-reminder-v1`) are
 returned with every preview and change only when block structure changes, never for wording.
 
 `AYAH`/`HADITH` also render in a second locale: every `DeliveryRun` stores both the canonical
@@ -219,6 +232,7 @@ returned with every preview and change only when block structure changes, never 
 explanation and lessons fields follow the same pattern: the `'en'` render prefers
 `conciseExplanationTranslation`/`lessonsTranslation`, falling back to the Arabic
 `conciseExplanation`/`lessons` when no translation is stored.
+`HADITH` word meanings are Arabic-only, so the `'en'` render leaves them out.
 `COMPANION_STORY`/`BLESSING_REMINDER` have no translation field and always render in Arabic.
 
 ## Subscriber model

@@ -42,7 +42,8 @@ function strArray(value: unknown): string[] {
 }
 
 function buildWordMeanings(value: unknown): Array<{ word?: string; meaning?: string }> | undefined {
-  const rows = Array.isArray(value) ? value : [];
+  // `qs` turns a list with an index above 20 into an object keyed by index, not an array.
+  const rows = Array.isArray(value) ? value : Object.values(asRecord(value));
   const cleaned = rows
     .map(asRecord)
     .map((row) => ({ word: str(row.word), meaning: str(row.meaning) }))
@@ -98,6 +99,7 @@ export function buildPayloadFromForm(type: ContentType, raw: unknown): Record<st
         conciseExplanationTranslation: str(body.conciseExplanationTranslation),
         lessons: strArray(body.lessons),
         lessonsTranslation: strArray(body.lessonsTranslation),
+        wordMeanings: buildWordMeanings(body.wordMeanings),
         reflection: str(body.reflection),
         practicalAction: str(body.practicalAction),
       };

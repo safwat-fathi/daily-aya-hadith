@@ -274,6 +274,10 @@ type HadithPayload = {
   conciseExplanationTranslation?: string;
   lessons?: string[];
   lessonsTranslation?: string[];
+  wordMeanings?: Array<{
+    word: string;
+    meaning: string;
+  }>;
   reflection?: string;
   practicalAction?: string;
 };
@@ -540,7 +544,8 @@ Selection requirements:
 3. Content must not be archived.
 4. Content locale must match the stream's `locale`.
 5. Prefer content never sent by this stream.
-6. Otherwise choose the least recently sent eligible item.
+6. Otherwise choose the least recently sent eligible item. For rules 5 and 6, sending any revision
+   of an item counts as sending all of them.
 7. Use a deterministic tie breaker, such as `createdAt ASC` or a seeded random value.
 8. Never select an item already reserved by another concurrent scheduler transaction for the same stream and delivery date.
 
@@ -1963,7 +1968,7 @@ Store a renderer version string, such as:
 
 ```text
 ayah-v1
-hadith-v2
+hadith-v3
 companion-story-v1
 blessing-reminder-v1
 ```

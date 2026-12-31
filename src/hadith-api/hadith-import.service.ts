@@ -1,9 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { ContentService } from '../content/content.service';
 import { describeContentValidationFailure } from '../content/content.errors';
 import type { CreateContentDto } from '../content/dto/create-content.dto';
+import type { WordMeaningDto } from '../content/dto/payloads.dto';
 import { hasText } from '../common/utils/text';
 import { clampToPayloadLimit } from '../common/utils/clamp-text';
+import type { Prisma } from '../generated/prisma/client';
 import { ContentStatus, ContentType, SourceType } from '../generated/prisma/enums';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -23,6 +26,11 @@ const CURSOR_ID = 'singleton';
 // Matches HadithPayloadDto.lessons/.lessonsTranslation's @ArrayMaxSize(20) — kept as a separate
 // literal here rather than shared, same pattern as quran-import.service.ts's MAX_WORD_MEANINGS.
 const MAX_LESSONS = 20;
+// Matches HadithPayloadDto.wordMeanings's @ArrayMaxSize(50). Only 2 of HadeethEnc's 3,574 Arabic
+// hadiths list more (checked December 2026), and both are too long for Slack to send anyway.
+const MAX_WORD_MEANINGS = 50;
+const BACKFILL_ACTOR = 'word-meanings-backfill';
+const BACKFILL_BATCH_SIZE = 100;
 
 export interface HadithImportResult {
   created: { contentId: string; categoryId: string; hadithId: string }[];
@@ -35,6 +43,16 @@ export interface HadithImportResult {
    * `isWeakGrade()`. */
   skippedWeakGrade: { categoryId: string; hadithId: string; grade: string }[];
   errors: { categoryId: string; hadithId?: string; message: string }[];
+}
+
+export interface WordMeaningsBackfillResult {
+  /** Approved HadeethEnc hadiths stored without word meanings. */
+  checked: number;
+  /** Replaced by a new version, or — in a dry run — that would be. */
+  updated: number;
+  /** HadeethEnc lists no word meanings for these. */
+  withoutMeanings: number;
+  errors: { contentId: string; hadithId: string; message: string }[];
 }
 
 export interface HadithImportPreview {
@@ -237,6 +255,83 @@ export class HadithImportService {
     };
   }
 
+  /**
+   * Adds word meanings to hadiths imported before the importer stored them. Run only by the
+   * `hadith:backfill-word-meanings` command. Each hadith becomes a new approved version and the
+   * old one is archived, because approved content is never edited in place.
+   *
+   * Safe to repeat: finished hadiths no longer match, so a rerun continues where a failed run
+   * stopped. Works in `createdAt` order so the new versions keep their order in the rotation.
+   */
+  async backfillWordMeanings(apply: boolean): Promise<WordMeaningsBackfillResult> {
+    const approved = await this.prisma.contentItem.findMany({
+      where: {
+        type: ContentType.HADITH,
+        status: ContentStatus.APPROVED,
+        payload: { path: ['grader'], equals: HADEETH_ENC_ATTRIBUTION },
+      },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, payload: true },
+    });
+    const targets = approved.flatMap(({ id, payload }) => {
+      const { hadithNumber, wordMeanings } = payload as Prisma.JsonObject;
+      return typeof hadithNumber === 'string' &&
+        /^\d+$/.test(hadithNumber) &&
+        !Array.isArray(wordMeanings)
+        ? [{ contentId: id, hadithId: hadithNumber }]
+        : [];
+    });
+    const result: WordMeaningsBackfillResult = {
+      checked: targets.length,
+      updated: 0,
+      withoutMeanings: 0,
+      errors: [],
+    };
+    const requestId = randomUUID();
+
+    for (let start = 0; start < targets.length; start += BACKFILL_BATCH_SIZE) {
+      const batch = targets.slice(start, start + BACKFILL_BATCH_SIZE);
+      const details = await this.client.getHadeethsMultiple(
+        batch.map(({ hadithId }) => hadithId),
+        'ar',
+      );
+
+      for (const { contentId, hadithId } of batch) {
+        try {
+          const detail = details.get(hadithId);
+          if (!detail) {
+            throw new Error('HadeethEnc did not return this hadith');
+          }
+
+          const wordMeanings = this.wordMeaningsFrom(hadithId, detail);
+          if (!wordMeanings) {
+            result.withoutMeanings += 1;
+            continue;
+          }
+
+          if (apply) {
+            await this.contentService.replaceApproved(
+              contentId,
+              { wordMeanings },
+              BACKFILL_ACTOR,
+              requestId,
+            );
+          }
+          result.updated += 1;
+        } catch (error) {
+          const message =
+            describeContentValidationFailure(error) ??
+            (error instanceof Error ? error.message : 'Unknown backfill error');
+          result.errors.push({ contentId, hadithId, message });
+        }
+      }
+
+      this.logger.log(`Processed ${start + batch.length} of ${targets.length} hadiths.`);
+    }
+
+    return result;
+  }
+
   /** One pass over the rest of the page (from `fromIndex` — earlier items were already handled by
    * a prior call within this same `importNext()` run, so re-scanning them would be wasted work),
    * classifying every row by the two cheap checks (English availability claim, then local-DB
@@ -312,6 +407,21 @@ export class HadithImportService {
     return existing !== null;
   }
 
+  /** HadeethEnc marks "no difficult words" with a `لا توجد` row whose meaning is blank, so a row
+   * needs both halves. Meanings arrive with a stray leading space. */
+  private wordMeaningsFrom(hadithId: string, ar: RawHadeethDetail): WordMeaningDto[] | undefined {
+    const wordMeanings = (ar.words_meanings ?? [])
+      .filter((entry) => hasText(entry.word) && hasText(entry.meaning))
+      .map((entry) => ({ word: entry.word?.trim(), meaning: entry.meaning?.trim() }));
+    if (wordMeanings.length > MAX_WORD_MEANINGS) {
+      this.logger.warn(
+        `Hadith ${hadithId} has more than ${MAX_WORD_MEANINGS} word meanings; truncating.`,
+      );
+    }
+
+    return wordMeanings.length > 0 ? wordMeanings.slice(0, MAX_WORD_MEANINGS) : undefined;
+  }
+
   private async importHadith(
     hadithId: string,
     ar: RawHadeethDetail,
@@ -348,6 +458,7 @@ export class HadithImportService {
         conciseExplanationTranslation: clampToPayloadLimit(en.explanation),
         lessons: lessonsAr.length > 0 ? lessonsAr : undefined,
         lessonsTranslation: lessonsEn.length > 0 ? lessonsEn : undefined,
+        wordMeanings: this.wordMeaningsFrom(hadithId, ar),
       },
       sources: [
         {

@@ -54,6 +54,23 @@
     </div>
   <% } %>
 </fieldset>
+<fieldset>
+  <legend>Word meanings — Arabic (optional)</legend>
+  <%# Every stored row is shown: saving rebuilds the list from this form, so a hidden row is lost. %>
+  <% var wordMeanings = payload.wordMeanings || []; %>
+  <% for (var wmIndex = 0; wmIndex < Math.max(3, wordMeanings.length + 1); wmIndex++) { var wm = wordMeanings[wmIndex] || {}; %>
+    <div class="repeat-row">
+      <div class="field">
+        <label>Word</label>
+        <input type="text" name="payload[wordMeanings][<%= wmIndex %>][word]" value="<%= wm.word || '' %>" dir="rtl" />
+      </div>
+      <div class="field">
+        <label>Meaning</label>
+        <input type="text" name="payload[wordMeanings][<%= wmIndex %>][meaning]" value="<%= wm.meaning || '' %>" dir="rtl" />
+      </div>
+    </div>
+  <% } %>
+</fieldset>
 <div class="field">
   <label for="reflection">Reflection</label>
   <textarea id="reflection" name="payload[reflection]"><%= payload.reflection || '' %></textarea>

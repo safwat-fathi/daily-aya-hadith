@@ -1,10 +1,12 @@
 import { plainToInstance } from 'class-transformer';
 import { ContentType } from '../../generated/prisma/enums';
 import { HadithPayloadDto } from '../../content/dto/payloads.dto';
+import { HADEETH_ENC_ATTRIBUTION } from '../../hadith-api/hadith-source.constants';
 import type {
   ContentRenderer,
   RenderContext,
   RenderableContent,
+  RenderableSource,
   RenderedSlackMessage,
 } from './render.types';
 import {
@@ -15,18 +17,20 @@ import {
   joinParts,
   text,
   textList,
+  wordMeaningList,
 } from './slack-text';
 
 /**
  * `'ar'` (default) and `'en'` are the only two locales this renderer knows about — anything else
- * in `context.locale` renders as `'ar'`. `version` is `hadith-v2` (bumped from `hadith-v1` when
- * the lessons bullets block was added — a block-structure change, not a wording one), describing
- * the canonical `'ar'` render (README.md "Renderer versions"), which this leaves byte-identical
- * for every field that already existed. `arabicText`/`translation`, `conciseExplanation`/
+ * in `context.locale` renders as `'ar'`. `version` is `hadith-v3` (`v2` added the lessons bullets
+ * block, `v3` the word meanings one — block-structure changes, not wording ones), describing the
+ * canonical `'ar'` render (README.md "Renderer versions"). `arabicText`/`translation`, `conciseExplanation`/
  * `conciseExplanationTranslation`, and `lessons`/`lessonsTranslation` are the only locale-switched
  * pairs — `en` reads the `*Translation` field, falling back to the Arabic one when absent.
  * `collection`/`book`/`narrator`/`grade`/`grader` have no stored translation and are not
- * localized — they render as stored (typically Arabic) regardless of locale.
+ * localized — they render as stored (typically Arabic) regardless of locale. `wordMeanings` are
+ * Arabic explanations of Arabic words, so the `en` render, which leads with the translation,
+ * leaves them out.
  */
 const LABELS = {
   ar: {
@@ -34,6 +38,7 @@ const LABELS = {
     grade: 'الدرجة',
     translation: 'الترجمة',
     explanation: 'شرح الحديث',
+    wordMeanings: 'معاني الكلمات',
     lessons: 'الدروس المستفادة',
     reflection: 'تأمل',
     practicalAction: 'عمل مقترح',
@@ -59,17 +64,18 @@ function localeFor(context: RenderContext): Locale {
 
 export class HadithRenderer implements ContentRenderer {
   readonly type = ContentType.HADITH;
-  readonly version = 'hadith-v2';
+  readonly version = 'hadith-v3';
 
   render(content: RenderableContent, context: RenderContext): RenderedSlackMessage {
     const locale = localeFor(context);
     const labels = LABELS[locale];
+    const sources = this.creditHadeethEnc(content.sources, locale);
     const builder = new SlackMessageBuilder();
     builder.header(labels.header);
 
     if (!isPlainObject(content.payload)) {
       builder.warn(RenderWarning.PAYLOAD_NOT_OBJECT).warn(RenderWarning.MISSING_PRIMARY_TEXT);
-      builder.sources(content.sources).footer(context.footerText);
+      builder.sources(sources).footer(context.footerText);
       return builder.build(this.version, fallbackText(labels.header, undefined));
     }
 
@@ -99,6 +105,10 @@ export class HadithRenderer implements ContentRenderer {
         : explanationAr;
     builder.labelled(labels.explanation, explanationText);
 
+    if (locale === 'ar') {
+      builder.bullets(LABELS.ar.wordMeanings, wordMeaningList(payload.wordMeanings));
+    }
+
     const lessonsAr = textList(payload.lessons);
     const lessonsTranslation = textList(payload.lessonsTranslation);
     const lessonsList =
@@ -107,10 +117,30 @@ export class HadithRenderer implements ContentRenderer {
 
     builder.labelled(labels.reflection, text(payload.reflection));
     builder.labelled(labels.practicalAction, text(payload.practicalAction));
-    builder.sources(content.sources);
+    builder.sources(sources);
     builder.footer(context.footerText);
 
     return builder.build(this.version, fallbackText(labels.header, primaryText));
+  }
+
+  /**
+   * HadeethEnc's terms require clearly crediting HadeethEnc.com, but imports store only its Arabic
+   * name and the hadith id. The credit is added here rather than stored because approved content
+   * is never edited in place and its checksum covers the sources: this way hadiths imported before
+   * the credit existed get it too, and each locale links to the page in its own language.
+   */
+  private creditHadeethEnc(sources: RenderableSource[], locale: Locale): RenderableSource[] {
+    return sources.map((source) =>
+      source.title === HADEETH_ENC_ATTRIBUTION && /^\d+$/.test(source.referenceNumber ?? '')
+        ? {
+            ...source,
+            title: `${HADEETH_ENC_ATTRIBUTION} (HadeethEnc.com)`,
+            url:
+              source.url ??
+              `https://hadeethenc.com/${locale}/browse/hadith/${source.referenceNumber}`,
+          }
+        : source,
+    );
   }
 
   private reference(

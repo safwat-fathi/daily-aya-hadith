@@ -373,14 +373,7 @@ export class ContentService {
           throw invalidStatusTransition(existing.status, 'revised');
         }
 
-        const rootId = existing.parentContentId ?? existing.id;
-        const latestVersion = await transaction.contentItem.aggregate({
-          where: {
-            OR: [{ id: rootId }, { parentContentId: rootId }],
-          },
-          _max: { version: true },
-        });
-        const version = (latestVersion._max.version ?? 0) + 1;
+        const { rootId, version } = await this.nextRevision(transaction, existing);
         const revision = await transaction.contentItem.create({
           data: {
             type: existing.type,
@@ -416,6 +409,118 @@ export class ContentService {
     );
 
     return this.getById(revisionId);
+  }
+
+  /** Used only by `HadithImportService.backfillWordMeanings()` — replaces an `APPROVED` item with a
+   * new version that differs only by `payloadChanges`, already `APPROVED` under the same strict
+   * validation and checksum as `createApproved()`. The old version is archived in the same
+   * transaction: approving a revision doesn't archive the one it replaces, and with both approved
+   * subscribers would be sent the same item twice. */
+  async replaceApproved(
+    id: string,
+    payloadChanges: Record<string, unknown>,
+    actorId: string,
+    requestId: string,
+  ): Promise<void> {
+    await this.prisma.$transaction(
+      async (transaction) => {
+        const existing = await transaction.contentItem.findUnique({
+          where: { id },
+          ...contentDetailArgs,
+        });
+
+        if (!existing) {
+          throw contentNotFound(id);
+        }
+
+        if (existing.status !== ContentStatus.APPROVED) {
+          throw invalidStatusTransition(existing.status, 'replaced');
+        }
+
+        const payload = await this.validationService.validateForApproval({
+          type: existing.type,
+          payload: { ...(existing.payload as Prisma.JsonObject), ...payloadChanges },
+          sources: existing.sources,
+        });
+        const { rootId, version } = await this.nextRevision(transaction, existing);
+        const sources = existing.sources.map(copiedSourceData);
+        const checksum = this.checksumService.calculate({
+          type: existing.type,
+          locale: existing.locale,
+          title: existing.title,
+          payload,
+          version,
+          sources: sources.map((source, index) => ({ ...source, sortOrder: index })),
+        });
+        const now = new Date();
+        const replacement = await transaction.contentItem.create({
+          data: {
+            type: existing.type,
+            locale: existing.locale,
+            title: existing.title,
+            payload,
+            version,
+            parentContentId: rootId,
+            status: ContentStatus.APPROVED,
+            reviewerId: actorId,
+            approvedAt: now,
+            contentChecksum: checksum,
+            createdBy: actorId,
+            updatedBy: actorId,
+            sources: { create: sources },
+          },
+        });
+        await transaction.contentItem.update({
+          where: { id },
+          data: { status: ContentStatus.ARCHIVED, archivedAt: now, updatedBy: actorId },
+        });
+
+        const audit = { actorId, entityType: AuditEntityType.CONTENT, requestId };
+        await this.auditService.record(transaction, {
+          ...audit,
+          action: AuditAction.CONTENT_REVISED,
+          entityId: replacement.id,
+          metadata: { parentContentId: rootId, sourceContentId: id, version },
+        });
+        await this.auditService.record(transaction, {
+          ...audit,
+          action: AuditAction.CONTENT_APPROVED,
+          entityId: replacement.id,
+          metadata: {
+            after: { status: ContentStatus.APPROVED },
+            contentChecksum: checksum,
+            version,
+            autoApproved: true,
+          },
+        });
+        await this.auditService.record(transaction, {
+          ...audit,
+          action: AuditAction.CONTENT_ARCHIVED,
+          entityId: id,
+          metadata: {
+            before: statusMetadata(existing.status, existing.version),
+            after: statusMetadata(ContentStatus.ARCHIVED, existing.version),
+          },
+        });
+      },
+      { isolationLevel: 'Serializable' },
+    );
+  }
+
+  /** The family's root id and its next free version. Callers need a `Serializable` transaction. */
+  private async nextRevision(
+    transaction: Prisma.TransactionClient,
+    existing: { id: string; parentContentId: string | null },
+  ): Promise<{ rootId: string; version: number }> {
+    const rootId = existing.parentContentId ?? existing.id;
+    const latestVersion = await transaction.contentItem.aggregate({
+      where: {
+        OR: [{ id: rootId }, { parentContentId: rootId }],
+      },
+      _max: { version: true },
+    });
+
+    return { rootId, version: (latestVersion._max.version ?? 0) + 1 };
   }
 
   async deliveryHistory(
