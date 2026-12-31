@@ -8,6 +8,12 @@ export type SelectableContent = Prisma.ContentItemGetPayload<{
   include: { sources: true };
 }>;
 
+/** All revisions of an item share its root's id. Without this a new version would look never-sent
+ * and go out again to people who had just received the previous one. */
+function familyId(item: { id: string; parentContentId: string | null }): string {
+  return item.parentContentId ?? item.id;
+}
+
 /**
  * PLAN.md §5.14, including the `ALTERNATE_BY_TYPE` rotation strategy. Runs inside
  * `DeliveryOrchestratorService.reserveRun`'s `Serializable` transaction when selecting content
@@ -37,17 +43,17 @@ export class ContentSelectionService {
       return null;
     }
 
-    const lastSentAtByContentId = await this.lastSentAtByContentId(client, stream.id);
+    const lastSentAtByFamilyId = await this.lastSentAtByFamilyId(client, stream.id);
 
     if (stream.selectionStrategy === SelectionStrategy.RANDOM_WITHOUT_REPLACEMENT) {
-      return this.selectRandomWithoutReplacement(eligible, lastSentAtByContentId);
+      return this.selectRandomWithoutReplacement(eligible, lastSentAtByFamilyId);
     }
 
     if (stream.selectionStrategy === SelectionStrategy.ALTERNATE_BY_TYPE) {
-      return this.selectAlternateByType(client, stream, eligible, lastSentAtByContentId);
+      return this.selectAlternateByType(client, stream, eligible, lastSentAtByFamilyId);
     }
 
-    return this.selectLeastRecentlySent(eligible, lastSentAtByContentId);
+    return this.selectLeastRecentlySent(eligible, lastSentAtByFamilyId);
   }
 
   /** Read-only preview used by `GET /streams/:id/next-content`. Creates and reserves nothing. */
@@ -74,7 +80,8 @@ export class ContentSelectionService {
     return eligible[Math.floor(Math.random() * eligible.length)];
   }
 
-  private async lastSentAtByContentId(
+  /** Keyed by `familyId()`, so sending any version of an item counts for all of them. */
+  private async lastSentAtByFamilyId(
     client: Prisma.TransactionClient,
     streamId: string,
   ): Promise<Map<string, Date>> {
@@ -84,10 +91,18 @@ export class ContentSelectionService {
       _max: { createdAt: true },
     });
 
+    const sentRevisions = await client.contentItem.findMany({
+      where: { id: { in: rows.flatMap((row) => row.contentId ?? []) } },
+      select: { id: true, parentContentId: true },
+    });
+    const familyIdByContentId = new Map(sentRevisions.map((item) => [item.id, familyId(item)]));
+
     const map = new Map<string, Date>();
     for (const row of rows) {
-      if (row.contentId !== null && row._max.createdAt !== null) {
-        map.set(row.contentId, row._max.createdAt);
+      const family = familyIdByContentId.get(row.contentId ?? '');
+      const sentAt = row._max.createdAt;
+      if (family !== undefined && sentAt !== null && sentAt > (map.get(family) ?? new Date(0))) {
+        map.set(family, sentAt);
       }
     }
 
@@ -133,7 +148,7 @@ export class ContentSelectionService {
     client: Prisma.TransactionClient,
     stream: StreamRecord,
     eligible: SelectableContent[],
-    lastSentAtByContentId: Map<string, Date>,
+    lastSentAtByFamilyId: Map<string, Date>,
   ): Promise<SelectableContent> {
     const rotation = stream.allowedContentTypes;
     const lastType = await this.lastSelectedType(client, stream.id);
@@ -153,7 +168,7 @@ export class ContentSelectionService {
             chosenType: candidateType,
           });
         }
-        return this.selectLeastRecentlySent(pool, lastSentAtByContentId);
+        return this.selectLeastRecentlySent(pool, lastSentAtByFamilyId);
       }
     }
 
@@ -168,11 +183,11 @@ export class ContentSelectionService {
   /** Never-sent content first, then oldest `lastSentAt`, tie-broken by `createdAt ASC`. */
   private selectLeastRecentlySent(
     eligible: SelectableContent[],
-    lastSentAtByContentId: Map<string, Date>,
+    lastSentAtByFamilyId: Map<string, Date>,
   ): SelectableContent {
     const sorted = [...eligible].sort((a, b) => {
-      const aLastSent = lastSentAtByContentId.get(a.id) ?? null;
-      const bLastSent = lastSentAtByContentId.get(b.id) ?? null;
+      const aLastSent = lastSentAtByFamilyId.get(familyId(a)) ?? null;
+      const bLastSent = lastSentAtByFamilyId.get(familyId(b)) ?? null;
 
       if (aLastSent === null && bLastSent === null) {
         return a.createdAt.getTime() - b.createdAt.getTime();
@@ -199,9 +214,9 @@ export class ContentSelectionService {
    */
   private selectRandomWithoutReplacement(
     eligible: SelectableContent[],
-    lastSentAtByContentId: Map<string, Date>,
+    lastSentAtByFamilyId: Map<string, Date>,
   ): SelectableContent {
-    const neverSent = eligible.filter((item) => !lastSentAtByContentId.has(item.id));
+    const neverSent = eligible.filter((item) => !lastSentAtByFamilyId.has(familyId(item)));
     const pool = neverSent.length > 0 ? neverSent : eligible;
 
     return pool[Math.floor(Math.random() * pool.length)];
